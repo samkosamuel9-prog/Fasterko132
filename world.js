@@ -2,25 +2,28 @@ import {
   dist,
   move,
   clear,
+  free,
   starts,
   gate,
   panels,
   scatter,
   shelters,
+  doors,
+  jail,
 } from "./map.js";
 import { brain } from "./enemy.js";
 export const letter = (i) => "ABC"[i];
-export function label(o) {
-  return !o
-    ? "Voľné ruky"
-    : o.type === "aa"
-      ? "AA batéria"
-      : (o.type === "heavy"
-          ? "Ťažká poistka "
-          : o.type === "bad"
-            ? "Očadená poistka "
-            : "Poistka ") + letter(o.circuit);
-}
+const types = {
+  fuel: ["Benzín", 20],
+  aa: ["Batéria AA", 1],
+  bottle: ["Fľaša", 25],
+  plate: ["Tanier", 20],
+  vase: ["Váza", 30],
+  tin: ["Plechovka", 15],
+  pot: ["Hrniec", 30],
+  book: ["Kniha", 8],
+};
+export const label = (o) => (o ? types[o.type][0] : "Voľné ruky");
 export function player(id, name, slot) {
   const [x, z] = starts[slot];
   return {
@@ -33,210 +36,369 @@ export function player(id, name, slot) {
     light: true,
     charge: 100,
     energy: 100,
-    down: 0,
-    dead: false,
     hide: -1,
+    lives: 2,
     item: null,
-    crouch: false,
-    running: false,
+    progress: 0,
+    down: false,
+    dead: false,
   };
 }
 export function focus(s, p) {
-  if (p.dead || p.down) return;
-  if (p.hide >= 0) return { text: "Vyliezť", type: "exit" };
+  if (p.dead || p.attack) return;
+  if (p.down)
+    return s.solo ? { type: "escape", text: "Drž E • vypáčiť zámok" } : null;
+  if (p.hide >= 0) return { type: "exit", text: "Vyjsť" };
   const opts = [];
-  function offer(type, obj, text, r = 2.3) {
+  function offer(type, obj, text, r = 2.1, priority = 0, target = obj) {
     const d = dist(p, obj);
     if (d > r) return;
-    const facing =
+    const dot =
       (-(obj.x - p.x) * Math.sin(p.yaw) - (obj.z - p.z) * Math.cos(p.yaw)) /
       (d || 1);
-    if (facing < 0.25 && d > 0.82) return;
-    if (type !== "hide" && type !== "panel" && !clear(p, obj)) return;
-    opts.push({
-      type,
-      obj,
-      text,
-      score: d - facing - (type === "save" ? 6 : 0),
-    });
+    if (dot < 0.15 && d > 0.76) return;
+    if (
+      type === "hide" &&
+      shelters.includes(obj) &&
+      obj.kind === "Debny" &&
+      p.z < obj.z
+    )
+      return;
+    if (type === "item" && !clear(p, obj, s.doors)) return;
+    opts.push({ type, obj: target, text, score: d - dot - priority });
   }
-  for (const q of s.players) if (q.down) offer("save", q, "Pomôž • " + q.name);
-  for (const o of s.items) offer("take", o, label(o));
-  shelters.forEach((h, i) => {
+  for (const q of s.players)
+    if (q.caged) offer("save", jail, "Drž E • oslobodiť " + q.name, 2.7, 4, q);
+  doors.forEach((d, i) => offer("door", d, s.doors[i] ? "Zavrieť" : "Otvoriť"));
+  for (const i of s.hides)
     if (!s.players.some((q) => q.hide === i))
-      offer(
-        "hide",
-        h,
-        h.kind + (h.low && !p.crouch ? " • najprv čupni" : " • ukryť sa"),
-        2.22,
-      );
-  });
-  panels.forEach((b, i) =>
+      offer("hide", shelters[i], shelters[i].kind + " • ukryť sa", 2.45);
+  for (const o of s.items) if (!o.air) offer("item", o, label(o));
+  panels.forEach((d, i) => {
+    const b = s.boards[i];
     offer(
-      "panel",
-      b,
+      "gen",
+      d,
       letter(i) +
         " • " +
-        (s.boards[i].trip ? "Nahodiť istič" : "Vložiť poistku"),
-      2.48,
-    ),
+        (b.on
+          ? "Beží"
+          : b.count === 4
+            ? "Drž E • štart"
+            : p.item?.type === "fuel"
+              ? "Drž E • naliať"
+              : "Prines benzín"),
+      2.55,
+    );
+  });
+  offer(
+    "gate",
+    gate,
+    s.boards.every((b) => b.on)
+      ? "Drž E • otvoriť bránu"
+      : "Spusť tri generátory",
+    2.5,
   );
-  offer("gate", gate, "Drž E • otvoriť bránu", 2.4);
   return opts.sort((a, b) => a.score - b.score)[0];
 }
-export function walk(p, k, dt) {
-  p.yaw = k.yaw;
-  if (p.dead || p.down || p.hide >= 0) return;
-  p.crouch = k.low;
-  const n = Math.hypot(k.x, k.z);
-  p.running = !!(k.run && n && !k.low && !p.tired && p.energy > 0);
-  p.energy = Math.max(0, Math.min(100, p.energy + dt * (p.running ? -16 : 9)));
-  if (!p.energy) p.tired = true;
-  if (p.energy > 24) p.tired = false;
-  const v =
-    ((p.crouch ? 1.38 : p.running ? 5.55 : 2.86) *
-      (p.item?.type === "heavy" ? 0.6 : 1) *
-      dt) /
-    (n || 1);
-  const a = Math.sin(p.yaw),
-    b = Math.cos(p.yaw);
-  move(p, (b * k.x + a * k.z) * v, (b * k.z - a * k.x) * v);
-}
-export function simulation(players, emit) {
-  const ai = brain(),
-    keys = new Map(),
-    s = {
-      players,
-      items: scatter(),
-      npc: ai.npc,
-      boards: panels.map(() => ({ count: 0, trip: false })),
-      open: 0,
-      time: 0,
-      rage: 0,
-      end: "",
-    };
-  function drop(p) {
-    if (p.item) s.items.push({ ...p.item, x: p.x, z: p.z });
+export function simulation(players, emit = () => {}) {
+  const states = doors.map(() => false),
+    ai = brain(states),
+    inputs = new Map(),
+    hides = [];
+  const shuffled = shelters.map((_, i) => i).sort(() => Math.random() - 0.5);
+  for (const i of new Set([
+    ...["WC", "Skriňa", "Posteľ", "Stôl", "Debny"].map((kind) =>
+      shuffled.find((i) => shelters[i].kind === kind),
+    ),
+    ...shuffled,
+  ])) {
+    const h = shelters[i];
+    if (
+      hides.length < 11 &&
+      hides.every((j) => dist(h, shelters[j]) >= 16) &&
+      panels.every((d) => dist(h, d) > 12)
+    )
+      hides.push(i);
+  }
+  const s = {
+    time: 0,
+    solo: players.length === 1,
+    players,
+    doors: states,
+    hides,
+    items: scatter(),
+    glass: [],
+    boards: panels.map(() => ({ count: 0, on: false })),
+    npc: ai.npc,
+    open: 0,
+    rage: 0,
+    end: "",
+  };
+  function noise(sound, p, r, force) {
+    emit(sound, p);
+    ai.hear(p, r, s.time, force);
+  }
+  function drop(p, thrown = false) {
+    if (!p.item) return;
+    const speed = thrown ? (p.item.type === "fuel" ? 5 : 10) : 0;
+    s.items.push({
+      type: p.item.type,
+      x: p.x,
+      z: p.z,
+      y: 1.14,
+      air: true,
+      vx: -Math.sin(p.yaw) * speed,
+      vz: -Math.cos(p.yaw) * speed,
+      vy: thrown ? 3 : 0,
+    });
     p.item = null;
   }
   function command(id, k) {
     const p = players.find((q) => q.id === id);
-    if (!p || p.dead || p.down || s.end || !Number.isFinite(k?.yaw)) return;
-    const key = {
-      x: Math.sign(Number(k.x) || 0),
-      z: Math.sign(Number(k.z) || 0),
-      yaw: k.yaw,
-      run: !!k.run,
-      low: !!k.low,
-      hold: !!k.hold,
-      time: s.time,
-    };
-    keys.set(id, key);
+    if (!p || p.dead || p.attack || !Number.isFinite(k?.yaw) || s.end) return;
     p.yaw = k.yaw;
-    const say = (text) => emit("msg", p, text);
-    if (k.action === "F" && p.hide < 0) {
-      p.light = !p.light;
-      emit("lamp", p);
+    inputs.set(id, {
+      x: Math.sign(+k.x || 0),
+      z: Math.sign(+k.z || 0),
+      low: !!k.low,
+      run: !!k.run,
+      hold: !!k.hold,
+      t: s.time,
+    });
+    if (p.down) return;
+    if (p.hide < 0) {
+      if (k.action === "F") {
+        p.light = !p.light;
+        emit("lamp", p);
+      }
+      if (k.action === "G" || k.action === "throw")
+        drop(p, k.action === "throw");
     }
-    if (k.action === "G" && p.hide < 0) drop(p);
     if (k.action !== "E") return;
     const a = focus(s, p);
     if (!a) return;
     const o = a.obj;
     switch (a.type) {
-      case "exit":
-        p.hide = -1;
-        emit("door", p);
+      case "door": {
+        const i = doors.indexOf(o);
+        if (
+          states[i] &&
+          [...players, s.npc, ...s.items].some(
+            (q) =>
+              Math.abs(q.x - o.x) < (o.v ? 0.51 : 1.51) &&
+              Math.abs(q.z - o.z) < (o.v ? 1.51 : 0.51),
+          )
+        )
+          return emit("msg", p, "Dvere sú zablokované");
+        states[i] = !states[i];
+        noise("door", o, 9);
         break;
-      case "save":
-        o.down = 0;
-        o.safe = s.time + 4;
-        emit("save", o);
-        break;
+      }
       case "hide":
-        if (o.low && !p.crouch) return say("Podrž C a stlač E");
         ai.hide(p);
         p.hide = shelters.indexOf(o);
+        p.enter = s.time;
+        p.angle = p.yaw;
         p.light = false;
         p.running = false;
         emit("door", p);
         break;
-      case "take":
+      case "exit":
+        p.left = p.hide;
+        p.leave = s.time;
+        p.hide = -1;
+        emit("door", p);
+        break;
+      case "item":
         if (o.type === "aa") p.charge = Math.min(100, p.charge + 48);
-        else if (p.item) return say("Plné ruky • G položí predmet");
-        else p.item = o;
+        else if (p.item) return emit("msg", p, "Plné ruky • G položiť");
+        else p.item = { type: o.type };
         s.items.splice(s.items.indexOf(o), 1);
         emit("lamp", p);
         break;
-      case "panel": {
-        const i = panels.indexOf(o),
-          b = s.boards[i];
-        if (b.trip) b.trip = false;
-        else if (b.count >= 8) return say("Rozvádzač je zapnutý");
-        else if (!p.item || p.item.circuit !== i)
-          return say("Potrebuješ poistku " + letter(i));
-        else {
-          if (p.item.type === "bad") {
-            b.trip = true;
-            say("Skrat! Znova stlač E.");
-          } else if (++b.count === 8) s.rage = s.time + 38;
-          p.item = null;
-        }
-        ai.hear(p, 54, s.time);
-        emit(b.trip ? "alarm" : "fuse", p);
-        break;
-      }
-      case "gate":
-        if (!ready()) say("Najprv zapni všetky rozvádzače");
     }
   }
-  const ready = () => s.boards.every((b) => b.count === 8 && !b.trip);
+  function hit(p) {
+    if (p.safe > s.time) return;
+    drop(p);
+    p.down = true;
+    p.attack = 2.75;
+    p.from = p.hide;
+    p.hide = -1;
+    p.light = false;
+    p.lives--;
+    p.running = false;
+    p.progress = 0;
+    inputs.delete(p.id);
+    emit("hit", p);
+  }
+  function release(q) {
+    q.caged = q.down = false;
+    q.safe = s.time + 6;
+    q.x = 19;
+    q.z = 7.5;
+    q.progress = 0;
+    emit("save", q);
+  }
   function tick(dt) {
     if (s.end) return;
     s.time += dt;
+    for (const o of [...s.items])
+      if (o.air) {
+        const x = o.x + o.vx * dt,
+          z = o.z + o.vz * dt;
+        if (free(x, z, 0.24, states)) {
+          o.x = x;
+          o.z = z;
+        } else {
+          o.vx *= -0.33;
+          o.vz *= -0.33;
+        }
+        o.vy -= 13 * dt;
+        o.y += o.vy * dt;
+        if (o.y <= 0) {
+          const broken = ["plate", "vase", "bottle"].includes(o.type);
+          if (!o.bounce)
+            noise(
+              broken
+                ? "shatter"
+                : o.type === "book" || o.type === "fuel"
+                  ? "step"
+                  : "metal",
+              o,
+              types[o.type][1],
+              true,
+            );
+          if (broken) {
+            s.glass.push({ x: o.x, z: o.z });
+            s.items.splice(s.items.indexOf(o), 1);
+          } else if (!o.bounce) {
+            o.bounce = true;
+            o.vy *= -0.29;
+            o.y = 0.01;
+            o.vx *= 0.37;
+            o.vz *= 0.37;
+          } else {
+            o.air = false;
+            o.y = 0;
+          }
+        }
+      }
     let opening = false;
     for (const p of players) {
       if (p.dead) continue;
-      if (p.down) {
-        p.down = Math.max(0, p.down - dt);
-        if (!p.down) p.dead = true;
+      if (p.attack) {
+        p.attack = Math.max(0, p.attack - dt);
+        if (!p.attack) {
+          if (!p.lives) {
+            p.dead = true;
+            p.down = false;
+          } else {
+            p.caged = true;
+            p.x = 13;
+            p.z = 7.5;
+            p.yaw = -Math.PI / 2;
+          }
+        }
         continue;
       }
-      const k = keys.get(p.id);
-      const live = k && s.time - k.time < 0.55;
-      walk(p, live ? k : { x: 0, z: 0, yaw: p.yaw, low: false }, dt);
-      if (p.hide >= 0) continue;
-      if (p.light) p.charge = Math.max(0, p.charge - dt * 0.24);
-      if ((p.running || p.light) && s.time >= (p.noise || 0)) {
-        ai.hear(p, p.running ? 29 : 12, s.time);
-        p.noise = s.time + 0.85;
+      const raw = inputs.get(p.id),
+        k = raw && s.time - raw.t < 0.55 ? raw : { x: 0, z: 0 };
+      if (!p.down && p.hide < 0) {
+        p.crouch = !!k.low;
+        const n = Math.hypot(k.x, k.z);
+        p.running = !!(k.run && n && !k.low && !p.tired);
+        p.energy = Math.max(
+          0,
+          Math.min(100, p.energy + dt * (p.running ? -16 : 9)),
+        );
+        if (!p.energy) p.tired = true;
+        if (p.energy > 24) p.tired = false;
+        const v =
+          ((p.crouch ? 1.32 : p.running ? 5.8 : 2.86) *
+            (p.item?.type === "fuel" ? 0.81 : 1) *
+            dt) /
+          (n || 1);
+        const a = Math.sin(p.yaw),
+          b = Math.cos(p.yaw);
+        move(p, (b * k.x + a * k.z) * v, (b * k.z - a * k.x) * v, states);
+        if (p.light) p.charge = Math.max(0, p.charge - dt * 0.24);
+        if (s.time >= (p.noise || 0)) {
+          if (n && s.glass.some((g) => dist(g, p) < 0.8))
+            noise("shatter", p, 16);
+          else if (p.running || p.light)
+            ai.hear(p, p.running ? 29 : 12, s.time);
+          p.noise = s.time + 0.65;
+        }
       }
-      if (
-        live &&
-        k.hold &&
-        dist(p, gate) < 2.4 &&
-        ready() &&
-        focus(s, p)?.type === "gate"
-      )
-        opening = true;
+      const f = k.hold && focus(s, p);
+      let task = "",
+        duration = 1,
+        done;
+      if (f && f.type === "gen") {
+        const i = panels.indexOf(f.obj),
+          b = s.boards[i];
+        if (!b.on && b.count === 4) {
+          task = "Štart " + i;
+          duration = 4;
+          done = () => {
+            b.on = true;
+            s.rage = s.time + 28;
+            noise("engine", f.obj, 200, true);
+          };
+        } else if (!b.on && p.item?.type === "fuel") {
+          task = "Benzín " + i;
+          duration = 6;
+          done = () => {
+            b.count++;
+            p.item = null;
+            emit("save", p);
+          };
+        }
+      } else if (f && f.type === "save") {
+        task = "Záchrana " + f.obj.id;
+        duration = 5;
+        done = () => release(f.obj);
+      } else if (f && f.type === "escape" && p.caged) {
+        task = "Zámok";
+        duration = 7;
+        done = () => release(p);
+      } else if (f && f.type === "gate" && s.boards.every((b) => b.on)) {
+        task = "Brána";
+        duration = 15;
+        done = () => (s.end = "Brána je otvorená");
+      }
+      if (!task || task !== p.task) p.progress = 0;
+      p.task = task;
+      if (task) {
+        if (!p.progress && task !== "Zámok" && !task.startsWith("Benzín"))
+          noise(
+            task.startsWith("Štart") ? "engine" : "door",
+            p,
+            task.startsWith("Štart") ? 200 : 25,
+            task.startsWith("Štart"),
+          );
+        p.progress += dt / duration;
+        if (task === "Brána") opening = Math.max(opening, p.progress * 15);
+        if (p.progress >= 1 - 1e-8) {
+          done();
+          p.progress = 0;
+          p.task = "";
+        }
+      }
     }
-    if (opening && !s.open) emit("alarm", gate);
-    s.open = opening ? s.open + dt : 0;
-    if (s.open >= 15) {
-      s.end = "Brána je otvorená";
-      return;
+    s.open = opening || 0;
+    ai.tick(s, dt, hit);
+    if (s.creak != null) {
+      emit("door", doors[s.creak]);
+      delete s.creak;
     }
-    ai.tick(s, dt, (p) => {
-      if (p.safe > s.time) return;
-      drop(p);
-      p.hide = -1;
-      p.light = false;
-      p.down = 45;
-      p.running = false;
-      keys.delete(p.id);
-      emit("hit", p);
-    });
-    if (players.every((p) => p.down || p.dead)) s.end = "Kláštor stíchol";
+    if (
+      !players.some((p) => p.attack) &&
+      players.every((p) => p.dead || (p.caged && !s.solo))
+    )
+      s.end = "Kláštor stíchol";
   }
   return {
     s,
@@ -244,7 +406,7 @@ export function simulation(players, emit) {
     command,
     remove(p) {
       drop(p);
-      keys.delete(p.id);
+      inputs.delete(p.id);
       players.splice(players.indexOf(p), 1);
     },
   };

@@ -1,5 +1,17 @@
+import { audio } from "./sound.js";
+let score;
 import { network } from "./net.js";
-import { dist, rooms, cell, panels, shelters } from "./map.js";
+import {
+  dist,
+  rooms,
+  cell,
+  panels,
+  shelters,
+  walls,
+  doors,
+  jail,
+  gate,
+} from "./map.js";
 import { player, simulation, focus, label, letter } from "./world.js";
 import { renderer } from "./render.js";
 const $ = (id) => document.getElementById(id);
@@ -32,6 +44,7 @@ function failure(text) {
 }
 function init() {
   ac ??= new AudioContext();
+  score ??= audio(ac);
   ac.resume();
   try {
     draw ??= renderer($("view"));
@@ -42,6 +55,7 @@ function init() {
 }
 function tone(type, volume = 1) {
   if (!ac) return;
+  score.play(type, volume);
   const [a, b, d, w] = {
     lamp: [1300, 290, 0.058, "square"],
     step: [104, 31, 0.13, "triangle"],
@@ -176,6 +190,7 @@ $("resume").onclick = lock;
 function finish(text) {
   if (finished) return;
   finished = true;
+  ac.suspend();
   document.exitPointerLock();
   $("pause").hidden = false;
   $("title").textContent = text;
@@ -194,6 +209,9 @@ document.addEventListener("mousemove", (e) => {
   pitch = Math.max(-1.48, Math.min(1.48, pitch - e.movementY * 0.0021));
 });
 const down = (k) => held.has(k);
+addEventListener("mousedown", (e) => {
+  if (locked && e.button === 0) input("throw");
+});
 function input(action) {
   if (!s || finished) return;
   const key = {
@@ -226,38 +244,46 @@ function chart(p) {
   const g = $("chart").getContext("2d");
   g.fillStyle = "#141419";
   g.fillRect(0, 0, 420, 420);
-  for (const r of rooms) {
-    const x = r.x * 3.75 - 30,
-      y = r.z * 3.75 - 30;
-    g.fillStyle =
-      { Katakomby: "#3b3132", Cintorín: "#26322c", Dvor: "#333831" }[r.zone] ||
-      "#24232a";
-    g.fillRect(x, y, 60, 60);
-    g.fillStyle = "#967e65";
-    for (const i of [0, 38]) {
-      g.fillRect(x + i, y, 22, 2);
-      g.fillRect(x, y + i, 2, 22);
-    }
-    if (r.left) g.fillRect(x, y, 2, 60);
-    if (r.up) g.fillRect(x, y, 60, 2);
-  }
-  g.font = "bold 17px monospace";
-  g.fillStyle = "#fdb385";
-  panels.forEach((b, i) =>
-    g.fillText(letter(i), b.x * 3.75 - 5, b.z * 3.75 + 14),
-  );
+  g.save();
+  g.scale(3.75, 3.75);
+  g.fillStyle = "#a2856b";
+  for (const w of walls)
+    if (w.h === 5)
+      g.fillRect(
+        w.x - w.a,
+        w.z - w.b,
+        Math.max(w.a * 2, 0.45),
+        Math.max(w.b * 2, 0.45),
+      );
+  g.fillStyle = "#c87742";
+  doors.forEach((d, i) => {
+    if (!s.doors[i])
+      g.fillRect(
+        d.x - (d.v ? 0.38 : 1.2),
+        d.z - (d.v ? 1.2 : 0.38),
+        d.v ? 0.76 : 2.4,
+        d.v ? 2.4 : 0.76,
+      );
+  });
+  g.font = "bold 4px monospace";
+  g.fillStyle = "#ebad84";
+  panels.forEach((b, i) => g.fillText(letter(i), b.x - 1, b.z + 3));
+  g.fillText("CELA", 2, 5);
+  g.fillText("BRÁNA", 50, 110);
   for (const q of s.players)
     if (!q.dead) {
       g.fillStyle = q.down ? "#f54737" : q.id === p.id ? "#ffd976" : "white";
       g.beginPath();
-      g.arc(q.x * 3.75, q.z * 3.75, 5, 0, 7);
+      g.arc(q.x, q.z, 1.32, 0, 7);
       g.fill();
     }
   g.strokeStyle = "#ffcd75";
+  g.lineWidth = 0.42;
   g.beginPath();
-  g.moveTo(p.x * 3.75, p.z * 3.75);
-  g.lineTo(p.x * 3.75 - Math.sin(yaw) * 14, p.z * 3.75 - Math.cos(yaw) * 14);
+  g.moveTo(p.x, p.z);
+  g.lineTo(p.x - Math.sin(yaw) * 4, p.z - Math.cos(yaw) * 4);
   g.stroke();
+  g.restore();
 }
 function clock(t) {
   return [Math.floor(t / 60), Math.floor(t % 60)]
@@ -308,7 +334,11 @@ function frame(now) {
     !p.down &&
     p.hide < 0 &&
     ["KeyW", "KeyS", "KeyA", "KeyD"].some(down);
-  const local = { ...p, yaw };
+  const local = {
+    ...p,
+    yaw: p.caged ? -0.5 * Math.PI + Math.sin(yaw) * 0.76 : yaw,
+  };
+  score.mix(s, eye);
   draw(s, p.dead ? eye : local, pitch, now / 1000, moving);
   if (moving && now - lastStep > (p.running ? 276 : p.crouch ? 674 : 456)) {
     tone("step", p.crouch ? 0.24 : 1);
@@ -328,14 +358,17 @@ function frame(now) {
     rooms[cell(eye)].zone.toUpperCase() +
     "\n" +
     s.boards
-      .map((b, i) => letter(i) + " " + (b.trip ? "SKRAT" : b.count + "/8"))
+      .map((b, i) => letter(i) + " " + (b.on ? "ON" : b.count + "/4"))
       .join("   ");
   $("bottom").textContent =
+    "ŽIVOTY " +
+    p.lives +
+    "   " +
     (p.light ? "LÚČ " : "VYP ") +
     Math.ceil(p.charge) +
     "%   DYCH " +
     Math.ceil(p.energy) +
-    "%    [M] PLÁN\n" +
+    "%   [M] PLÁN\n" +
     label(p.item);
   $("team").textContent = s.players
     .map(
@@ -344,38 +377,43 @@ function frame(now) {
         "  " +
         (q.dead
           ? "†"
-          : q.down
-            ? "✚ " + Math.ceil(q.down)
-            : q.hide >= 0
-              ? "◌"
-              : q.item
-                ? letter(q.item.circuit)
-                : "·"),
+          : q.caged
+            ? "CELA"
+            : q.attack
+              ? "!"
+              : q.hide >= 0
+                ? "◌"
+                : q.item
+                  ? label(q.item)
+                  : "·"),
     )
     .join("\n");
   const a = focus(s, local);
-  $("hint").textContent = p.dead
-    ? "Sleduješ • " + eye.name
-    : p.down
-      ? "Potrebuješ pomoc • " + Math.ceil(p.down) + " s"
-      : s.open
-        ? "BRÁNA  " + s.open.toFixed(1) + " / 15 s"
-        : a
-          ? (a.type === "gate" ? "" : "[E] ") + a.text
-          : "";
-  $("plan").hidden = !down("KeyM");
-  if (down("KeyM")) chart(p);
+  $("hint").textContent = p.attack
+    ? ""
+    : p.dead
+      ? "Sleduješ • " + eye.name
+      : p.progress
+        ? p.task + "   " + Math.floor(p.progress * 100) + " %"
+        : p.caged && !s.solo
+          ? "Cela • čakaj na pomoc pri mreži"
+          : a
+            ? (a.text.startsWith("Drž") ? "" : "[E] ") + a.text
+            : "";
+  $("plan").hidden = !down("KeyM") || !!p.attack;
+  if (!$("plan").hidden) chart(p);
   if (now - lastNotice > 2200)
     $("notice").textContent = danger
       ? "VIDÍ ŤA"
       : s.npc.state === "BLOODLUST"
         ? "KRVAVÁ NOC"
         : "";
+  $("hud").style.opacity = p.attack ? 0 : 1;
   $("tape").style.boxShadow =
-    p.hide >= 0
-      ? "inset 0 0 15vw 16vw #000"
-      : danger || p.down
-        ? "inset 0 0 12vw #a00a"
-        : "none";
+    danger || p.attack ? "inset 0 0 12vw #a00a" : "none";
+  $("tape").style.backgroundColor = p.attack
+    ? "rgba(0,0,0," + Math.max(0, 1 - p.attack * 1.6) + ")"
+    : "transparent";
+  $("noise").style.opacity = p.attack ? 0.15 : 0.012;
 }
 requestAnimationFrame(frame);

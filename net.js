@@ -33,7 +33,7 @@ export function network(receive, leave, status) {
     });
   }
   function connect(code, hosting, ready) {
-    const name = "vigilia-v1-" + code;
+    const name = "vigilia-v3-" + code;
     peer = hosting ? new Peer(name) : new Peer();
     peer.on("error", (e) => {
       if (hosting && peer.open && e.type === "webrtc") return;
@@ -75,7 +75,7 @@ function tabs(receive, leave, status) {
   function connect(code, hosting, callback) {
     host = hosting;
     ready = callback;
-    bus = new BroadcastChannel("vigilia-test-" + code);
+    bus = new BroadcastChannel("vigilia-test3-" + code);
     bus.onmessage = ({ data: d }) => {
       if (host) {
         if (!d.from) return;

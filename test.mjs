@@ -1,101 +1,132 @@
 import assert from "node:assert/strict";
-import { simulation, player, walk, focus } from "./world.js";
-import { scatter, panels, gate, free, shelters, rooms } from "./map.js";
-for (let n = 0; n < 100; n++) {
-  const items = scatter();
-  for (let i = 0; i < 3; i++)
-    assert.equal(
-      items.filter((o) => o.circuit === i && o.type !== "bad").length,
-      8,
-    );
-  assert.equal(items.filter((o) => o.type === "bad").length, 2);
-  assert.equal(items.filter((o) => o.type === "heavy").length, 2);
-  for (const o of items) assert.ok(free(o.x, o.z));
-}
+import { simulation, player, focus } from "./world.js";
+import {
+  scatter,
+  panels,
+  gate,
+  free,
+  shelters,
+  rooms,
+  doors,
+  dist,
+  slots,
+  jail,
+} from "./map.js";
 const p = player(0, "Test", 0),
   q = player(1, "Medic", 1),
-  game = simulation([p, q], () => {}),
+  game = simulation([p, q]),
   { s } = game;
-const cmd = (action = "E", hold = false) =>
-  game.command(0, { yaw: p.yaw, action, hold });
-const face = (o, d = 1.5) => Object.assign(p, { x: o.x, z: o.z + d, yaw: 0 });
-for (let i = 0; i < 250; i++)
-  walk(p, { x: 0, z: -1, yaw: 0, run: true }, 0.025);
-assert(p.z < 1 && p.z > 0.45);
-face(shelters[0]);
-cmd();
-assert.equal(p.hide, 0);
-cmd();
-assert.equal(p.hide, -1);
-face(s.items[0], 0.4);
-cmd();
-assert(p.item);
-Object.assign(s.npc, { x: p.x, z: p.z + 0.4 });
-game.tick(0.02);
-assert(p.down && !p.item && s.items.length === 46);
-Object.assign(q, { x: p.x, z: p.z + 0.5 });
-game.command(1, { yaw: 0, action: "E" });
-assert.equal(p.down, 0);
-Object.assign(s.npc, { x: 56, z: 56 });
-for (const o of [...s.items].sort(
-  (a, b) => Number(b.type === "bad") - Number(a.type === "bad"),
-)) {
-  if (o.type === "aa") continue;
-  face(o, 0.35);
-  cmd();
-  assert.equal(p.item, o);
-  face(panels[o.circuit]);
-  cmd();
-  assert(!p.item);
-  if (o.type === "bad") {
-    assert(s.boards[o.circuit].trip);
-    cmd();
-    assert(!s.boards[o.circuit].trip);
+const cmd = (action = "E", hold = false, who = p) =>
+  game.command(who.id, { yaw: who.yaw, action, hold });
+function hold(t, who = p) {
+  for (let i = 0; i < Math.round(t * 40); i++) {
+    if (i % 6 === 0) cmd("", true, who);
+    game.tick(0.025);
   }
+  cmd("", false, who);
 }
-assert(s.boards.every((b) => b.count === 8));
-Object.assign(p, { x: 56, z: 108.7, yaw: Math.PI });
-p.safe = 100;
-for (let i = 0; i < 302; i++) {
-  cmd("", true);
-  game.tick(0.05);
+const face = (o, d = 1.5) => Object.assign(p, { x: o.x, z: o.z + d, yaw: 0 });
+for (let n = 0; n < 100; n++) {
+  const st = simulation([player(0, "", 0)]).s;
+  assert.equal(st.items.filter((o) => o.type === "fuel").length, 12);
+  for (const o of st.items) assert(free(o.x, o.z));
+  for (const i of st.hides)
+    for (const j of st.hides)
+      if (i !== j) assert(dist(shelters[i], shelters[j]) >= 16);
 }
-assert.equal(s.end, "Brána je otvorená");
-const r = player(2, "Drop", 2),
-  g = simulation([q, r], () => {});
-r.item = g.s.items.pop();
-g.remove(r);
-assert.equal(g.s.items.length, 46);
-console.log(
-  "PASS: scatter, collision, hiding, down/drop, revive, breakers, gate, disconnect",
-);
-// Confirm a continuous route to every sector and pickup.
-const queue = [[8, 8]],
-  seen = new Set(["8,8"]);
-for (const [x, z] of queue) {
+const list = [[34, 12]],
+  seen = new Set();
+for (const [x, z] of list)
   for (const [a, b] of [
-    [x - 1, z],
     [x + 1, z],
-    [x, z - 1],
+    [x - 1, z],
     [x, z + 1],
-  ]) {
-    if (!seen.has(a + "," + b) && free(a, b, 0.38)) {
-      queue.push([a, b]);
+    [x, z - 1],
+  ])
+    if (free(a, b, 0.38) && !seen.has(a + "," + b)) {
+      list.push([a, b]);
       seen.add(a + "," + b);
     }
+for (const o of [
+  ...rooms.slice(1),
+  ...slots.filter((o) => o.id),
+  ...shelters,
+  ...panels,
+  gate,
+  jail,
+])
+  assert(list.some(([x, z]) => Math.hypot(x - o.x, z - o.z) < 2.1));
+for (const d of doors) {
+  Object.assign(p, {
+    x: d.x + (d.v ? 1.7 : 0),
+    z: d.z + (d.v ? 0 : 1.7),
+    yaw: d.v ? Math.PI / 2 : 0,
+  });
+  assert.equal(focus(s, p).type, "door");
+  cmd();
+  assert(free(d.x, d.z, 0.34, s.doors));
+  cmd();
+  assert(!free(d.x, d.z, 0.34, s.doors));
+}
+console.log("PASS: navigation, 100 layouts, doors");
+p.safe = q.safe = 999;
+for (const o of [...s.items].filter((o) => o.type === "fuel")) {
+  face(o, 0);
+  cmd();
+  assert.equal(p.item?.type, "fuel");
+  const i = s.boards.findIndex((b) => !b.on),
+    b = s.boards[i];
+  face(panels[i], 1.7);
+  hold(1);
+  game.tick(0.025);
+  assert.equal(p.progress, 0);
+  hold(6.1);
+  assert(!p.item);
+  if (b.count === 4) {
+    hold(4.1);
+    assert(b.on);
   }
 }
-for (const { x, z } of [...rooms, ...scatter(), ...panels, gate]) {
-  assert(queue.some(([a, b]) => Math.hypot(a - x, b - z) < 1.9));
+Object.assign(p, { x: 56, z: 109.8, yaw: Math.PI });
+hold(15.05);
+assert.equal(s.end, "Brána je otvorená");
+console.log("PASS: pickups, interrupted pour, 3 generators, win");
+for (const solo of [false, true]) {
+  const v = player(0, "Test", 0),
+    w = player(1, "Medic", 1),
+    night = simulation(solo ? [v] : [v, w]),
+    state = night.s;
+  const spin = (n, who = v) => {
+    for (let i = 0; i < n * 40; i++) {
+      if (i % 5 === 0) night.command(who.id, { yaw: who.yaw, hold: true });
+      night.tick(0.025);
+    }
+  };
+  const i = state.hides[0],
+    h = shelters[i];
+  Object.assign(v, { x: h.x, z: h.z + 1.66, item: { type: "fuel" } });
+  Object.assign(state.npc, { x: v.x, z: v.z + 0.63 });
+  night.command(0, { yaw: 0, action: "E" });
+  assert.equal(v.hide, i);
+  spin(3);
+  assert(v.caged && v.lives === 1 && !v.item);
+  Object.assign(w, { x: jail.x + 1.6, z: jail.z, yaw: Math.PI / 2 });
+  Object.assign(state.npc, { x: 56, z: 56 });
+  spin(solo ? 7.2 : 5.2, solo ? v : w);
+  assert(!v.down);
+  Object.assign(state.npc, { x: v.x, z: v.z + 0.66 });
+  v.safe = 0;
+  spin(3);
+  assert(v.dead);
 }
-const v = player(0, "Test", 0),
-  ally = player(1, "Test2", 1),
-  night = simulation([v, ally], () => {});
-const h = shelters[0];
-Object.assign(v, { x: h.x, z: h.z + 1.6 });
-Object.assign(night.s.npc, { x: v.x, z: v.z + 4 });
-night.command(0, { yaw: 0, action: "E" });
-assert.equal(v.hide, 0);
-for (let i = 0; i < 80; i++) night.tick(0.025);
-assert(v.down && v.hide === -1);
-console.log("PASS: navigation and witnessed hiding");
+const r = player(0, "Drop", 0),
+  g = simulation([r]);
+Object.assign(g.s.npc, { x: 34, z: 24 });
+r.item = { type: "bottle" };
+g.command(0, { action: "throw", yaw: 0 });
+for (let i = 0; i < 40; i++) g.tick(0.025);
+assert.equal(g.s.glass.length, 1);
+assert.equal(g.s.npc.state, "INVESTIGATE");
+console.log(
+  "PASS: capture, fuel drop, rescue, solo escape, death, thrown glass",
+);

@@ -1,4 +1,4 @@
-import { dist, free, clear, rooms, move } from "./map.js";
+import { dist, free, clear, rooms, move, doors } from "./map.js";
 // Precomputed walkable grid. Use the nearest reachable node for edge targets.
 const side = 112,
   edges = [];
@@ -47,7 +47,7 @@ function route(a, b) {
   }
   return path;
 }
-export function brain() {
+export function brain(states) {
   const npc = { x: 56, z: 56, yaw: 0, state: "PATROL", target: -1 };
   let trail = [],
     repath = 0,
@@ -56,13 +56,15 @@ export function brain() {
     cool = 0,
     seen = -1,
     witness = -1;
-  function hear(p, r, t) {
+  function hear(p, r, t, force = false) {
+    if (!force && npc.listen > t) return;
     if (
       dist(npc, p) > r ||
       witness >= 0 ||
-      (npc.state === "CHASE" && t < until)
+      (!force && npc.state === "CHASE" && t < until)
     )
       return;
+    if (force) npc.listen = t + 8;
     goal = { x: p.x, z: p.z };
     until = t + 10;
     repath = 0;
@@ -73,7 +75,7 @@ export function brain() {
       !p.down &&
       !p.dead &&
       d < (p.light ? 19 : p.crouch ? 6 : 13) &&
-      clear(npc, p)
+      clear(npc, p, states)
     );
   }
   function hide(p) {
@@ -85,7 +87,7 @@ export function brain() {
   function tick(s, dt, hit) {
     const t = s.time,
       active = s.players.filter((p) => !p.dead && !p.down);
-    const power = s.boards.filter((b) => b.count === 8 && !b.trip).length;
+    const power = s.boards.filter((b) => b.on).length;
     const rage = s.open > 0 || power === 3 || s.rage > t;
     if (t < cool) {
       npc.target = -1;
@@ -100,10 +102,21 @@ export function brain() {
     seen = visible?.id ?? -1;
     const target = caught || visible;
     npc.target = target?.id ?? -1;
+    if (!target && active.some((p) => p.hide >= 0 && dist(npc, p) < 3.3)) {
+      if (!(npc.nextCheck > t)) {
+        npc.pause = t + 1.6;
+        npc.nextCheck = t + 18;
+      }
+      if (npc.pause > t) {
+        npc.state = "INVESTIGATE";
+        npc.yaw += dt * 1.35;
+        return;
+      }
+    }
     if (target) {
       goal = { x: target.x, z: target.z };
       until = t + 5;
-      if (dist(npc, target) < 1.26 && clear(npc, target)) {
+      if (dist(npc, target) < 1.26 && clear(npc, target, states)) {
         hit(target);
         cool = t + 3;
         witness = seen = -1;
@@ -122,7 +135,7 @@ export function brain() {
       const pool =
         rage && active.some((p) => p.hide < 0)
           ? active.filter((p) => p.hide < 0)
-          : rooms;
+          : rooms.slice(1);
       const r = pool[Math.floor(Math.random() * pool.length)];
       goal = { x: r.x, z: r.z };
       until = 0;
@@ -149,6 +162,12 @@ export function brain() {
       (rage ? 4.7 : target ? 3.96 : until > t ? 3.3 : 2.55) + power * 0.12;
     const step = Math.min(dist(npc, node), speed * dt);
     npc.yaw = Math.atan2(node.x - npc.x, node.z - npc.z);
+    doors.forEach((d, i) => {
+      if (!states[i] && dist(npc, d) < 1.55) {
+        states[i] = true;
+        s.creak = i;
+      }
+    });
     move(npc, step * Math.sin(npc.yaw), step * Math.cos(npc.yaw));
   }
   return { npc, hear, hide, tick };
