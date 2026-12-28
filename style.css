@@ -146,11 +146,12 @@ strong {
 }
 #tape {
   background:
-    repeating-linear-gradient(#0000 0 2px, #0002 3px),
+    repeating-linear-gradient(#0000 0 2px, #0001 3px),
     radial-gradient(ellipse, transparent 48%, #0009 108%);
 }
 #noise {
-  opacity: 0.065;
+  opacity: 0.012;
+  image-rendering: auto;
   mix-blend-mode: screen;
 }
 #hud {

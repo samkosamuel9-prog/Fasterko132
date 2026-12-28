@@ -7,17 +7,17 @@ export function renderer(canvas) {
   function resize() {
     cam.aspect = innerWidth / innerHeight;
     cam.updateProjectionMatrix();
-    gl.setSize(Math.round(240 * cam.aspect), 240, false);
+    gl.setSize(Math.round(360 * cam.aspect), 360, false);
   }
   resize();
   addEventListener("resize", resize);
-  scene.background = new T.Color(0x10141b);
-  scene.fog = new T.FogExp2(0x10141b, 0.084);
-  scene.add(cam, new T.HemisphereLight(0xb4c9ff, 0x89715c, 0.76));
-  const sun = new T.DirectionalLight(0xa6c8ef, 0.52);
+  scene.background = new T.Color(0x030509);
+  scene.fog = new T.FogExp2(0x030509, 0.112);
+  scene.add(cam, new T.HemisphereLight(0xb4c9ff, 0x89715c, 0.19));
+  const sun = new T.DirectionalLight(0xa6c8ef, 0.11);
   sun.position.set(6, 10, -5);
   scene.add(sun);
-  const lamp = new T.SpotLight(0xffebc6, 39, 22, 0.39, 0.18, 1.48);
+  const lamp = new T.SpotLight(0xffebc6, 39, 18, 0.34, 0.34, 1.48);
   cam.add(lamp, lamp.target);
   lamp.position.set(0.13, -0.11, 0);
   lamp.target.position.set(0, 0, -8);
@@ -34,8 +34,8 @@ export function renderer(canvas) {
           : x % 32 === 0;
         const l = seam
           ? 85
-          : 177 +
-            Math.random() * 65 +
+          : 197 +
+            Math.random() * 25 +
             Math.sin(brick ? Math.floor(y / 16) * 8 : x * 5 + y * 0.06) * 14;
         g.fillStyle = "rgb(" + l + "," + l + "," + l + ")";
         g.fillRect(x, y, 1, 1);
@@ -200,7 +200,7 @@ export function renderer(canvas) {
     );
     lamp.intensity = p.light
       ? p.charge > 0
-        ? 78
+        ? 145
         : 3 + 1.6 * Math.sin(t * 23)
       : 0;
     const r = rooms[cell(p)];
