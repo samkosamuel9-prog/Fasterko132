@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="sk">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  />
+  <title>Vigília • Svätá Agáta</title
+  ><link rel="stylesheet" href="style.css" />
+  <body>
+    <canvas id="view"></canvas>
+    <main id="menu">
+      <svg
+        viewBox="0 0 760 800"
+        preserveAspectRatio="xMidYMid slice"
+        aria-hidden="true"
+      >
+        <defs>
+          <radialGradient id="red">
+            <stop stop-color="#f0815d" />
+            <stop offset=".54" stop-color="#9f3026" />
+            <stop offset="1" stop-color="#290f13" />
+          </radialGradient>
+          <linearGradient id="mist" x2="0" y2="1">
+            <stop stop-color="#040709" stop-opacity="0" />
+            <stop offset="1" stop-color="#040709" />
+          </linearGradient>
+          <g id="spire" fill="#100f12">
+            <path d="M-50 600V220H-58L0 22 58 220H50V600Z" />
+            <path stroke="#100f12" stroke-width="6" d="M0 40V-20M-16 0H16" />
+            <path
+              fill="#9c4936"
+              d="M-26 310V253L-17 238 -8 253V310M8 310V253L17 238 26 253V310"
+            />
+          </g>
+        </defs>
+        <circle fill="url(#red)" cx="380" cy="370" r="330" />
+        <path
+          fill="#24151a"
+          d="M0 350L80 392 130 355 260 430 480 380 560 422 690 310 760 350V800H0Z"
+        />
+        <use href="#spire" transform="translate(440 140)" />
+        <use href="#spire" transform="translate(560 250) scale(.72)" />
+        <use href="#spire" transform="translate(210 276) scale(.63)" />
+        <path
+          fill="#090b0e"
+          d="M0 530L160 570 160 500 340 350 505 497 660 545 760 415V800H0Z"
+        />
+        <circle
+          cx="340"
+          cy="457"
+          r="32"
+          fill="#74352e"
+          stroke="#1b1518"
+          stroke-width="9"
+        />
+        <path
+          stroke="#0a0c0e"
+          stroke-width="7"
+          d="M340 420V494M305 457H375M315 432L365 482M315 482L365 432M340 365V300M322 320H358"
+        />
+        <path
+          fill="#411f20"
+          d="M305 650V555Q305 530 340 510Q375 530 375 555V650"
+        />
+        <path fill="#08090b" d="M0 575L345 620 760 550V800H0" />
+        <path
+          stroke="#08090b"
+          stroke-width="19"
+          d="M125 650L108 465M65 515L163 505M625 630L645 490M594 525L684 537"
+        />
+        <rect width="760" height="800" fill="url(#mist)" />
+      </svg>
+      <section>
+        <small>● &nbsp; ZÁZNAM 01 &nbsp; / &nbsp; 02.11.1987</small>
+        <h1>VIGÍLIA</h1>
+        <p>Kláštor svätej Agáty &nbsp; · &nbsp; 1 – 5 hráčov</p>
+        <div id="entry">
+          <label for="nick">Meno hráča</label
+          ><input
+            id="nick"
+            placeholder="Pútnik"
+            maxlength="16"
+            autocomplete="off"
+          />
+          <button id="host">Vytvoriť miestnosť</button>
+          <div class="row">
+            <input
+              aria-label="Kód miestnosti"
+              id="code"
+              maxlength="6"
+              placeholder="KÓD"
+            /><button id="join">Pripojiť sa</button>
+          </div>
+          <button id="solo">Sólo tréning</button>
+        </div>
+        <div id="room" hidden>
+          <label>Kód miestnosti</label><strong id="pin"></strong>
+          <pre id="roster"></pre>
+          <button id="start">Začať noc</button>
+        </div>
+        <p id="info">Nájdi poistky. Zapni tri rozvádzače. Otvor bránu.</p>
+        <button id="back" hidden onclick="location.reload()">
+          Späť do menu
+        </button>
+      </section>
+    </main>
+    <div id="hud" hidden>
+      <div id="top"></div>
+      <div id="team"></div>
+      <div id="aim">+</div>
+      <div id="hint"></div>
+      <div id="bottom"></div>
+      <div id="notice"></div>
+      <div id="plan" hidden>
+        <canvas width="420" height="420" id="chart"></canvas>
+        <p>
+          A · Kotolňa　 B · Kaplnka　 C · Brána<br />Žltá · ty　 Biela · tím　
+          Červená · padnutý
+        </p>
+      </div>
+    </div>
+    <div id="pause" hidden>
+      <section>
+        <small id="state">VIGÍLIA</small>
+        <h2 id="title">Vstúp do kláštora</h2>
+        <p id="help">
+          WASD pohyb · myš pohľad · Shift beh<br />C / Ctrl čupni · F svetlo · M
+          podrž mapu<br />E použi / schovaj sa · G polož predmet<br />Pri bráne
+          drž E pätnásť sekúnd.
+        </p>
+        <button id="resume">Prevziať ovládanie</button>
+      </section>
+    </div>
+    <div id="tape"></div>
+    <canvas id="noise" width="240" height="135"></canvas>
+    <script src="vendor/peer.js"></script>
+    <script type="module" src="game.js"></script>
+  </body>
+</html>
